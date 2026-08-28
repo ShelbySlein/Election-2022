@@ -9,6 +9,11 @@ format: html
 
 library(tidyverse)
 library(plotly)
+library(sf)
+library(leaflet)
+library(tigris)
+
+options(tigris_use_cache = TRUE)
 ```
 
 ```{r}
@@ -144,6 +149,78 @@ p_precinct <- ggplot(precinct_comparison, aes(x = rubio_pct, y = desantis_pct, t
 
 ggplotly(p_precinct, tooltip = "text")
 ```
+
+```{r}
+#| label: plot-precinct-map
+#| message: false
+#| warning: false
+#| fig-cap: "Interactive statewide precinct-level results for the 2022 Florida Gubernatorial election."
+
+fl_counties <- fips_codes |>
+  filter(state == "FL") |>
+  mutate(county_clean = str_remove(county, " County$")) |>
+  select(COUNTYFP20 = county_code, county = county_clean)
+
+vtd_fl <- suppressMessages(voting_districts(state = "FL", year = 2020, cb = TRUE)) |>
+  left_join(fl_counties, by = "COUNTYFP20") |>
+  mutate(
+    vtd_clean1 = str_extract(NAME20, "^[0-9]+"),
+    vtd_clean2 = str_remove(VTDST20, "^0+")
+  )
+
+gov_precincts <- precinct_data |>
+  filter(office == "Governor", party %in% c("REP", "DEM")) |>
+  group_by(county, precinct) |>
+  mutate(two_party_votes = sum(votes)) |>
+  filter(party == "REP") |>
+  mutate(
+    rep_pct = votes / two_party_votes,
+    prec_num = str_extract(precinct, "^[0-9]+|(?<=PCT\\s)[0-9]+|(?<=-\\s)[0-9]+|^[0-9]+(?=:)")
+  ) |>
+  ungroup()
+
+vtd_matched <- vtd_fl |>
+  mutate(
+    prec_match = coalesce(
+      gov_precincts$prec_num[match(paste(county, vtd_clean1), paste(gov_precincts$county, gov_precincts$prec_num))],
+      gov_precincts$prec_num[match(paste(county, vtd_clean2), paste(gov_precincts$county, gov_precincts$prec_num))]
+    )
+  ) |>
+  inner_join(
+    gov_precincts |> distinct(county, prec_num, .keep_all = TRUE),
+    by = c("county", "prec_match" = "prec_num")
+  ) |>
+  st_transform(4326) |>
+  st_simplify(dTolerance = 0.001)
+
+pal <- colorNumeric(
+  palette = c("#0015BC", "#FFFFFF", "#E9141D"),
+  domain = c(0, 1)
+)
+
+leaflet(vtd_matched) |>
+  addProviderTiles(providers$CartoDB.Positron) |>
+  addPolygons(
+    fillColor = ~pal(rep_pct),
+    fillOpacity = 0.7,
+    weight = 0.5,
+    color = "white",
+    popup = ~paste0(
+      "<strong>", county, " - Precinct ", prec_match, "</strong><br/>",
+      "DeSantis: ", scales::percent(rep_pct, accuracy = 0.1), "<br/>",
+      "Total Votes: ", scales::comma(two_party_votes)
+    ),
+    label = ~paste0(county, " (Precinct ", prec_match, "): ", scales::percent(rep_pct, accuracy = 0.1))
+  ) |>
+  addLegend(
+    pal = pal,
+    values = ~rep_pct,
+    title = "DeSantis Vote %",
+    labFormat = labelFormat(suffix = "%", transform = \(x) 100 * x),
+    position = "bottomright"
+  )
+```
+
 
 
 
