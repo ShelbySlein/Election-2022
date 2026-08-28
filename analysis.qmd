@@ -1,0 +1,149 @@
+---
+title: "2022 Florida Election Analysis"
+format: html
+---
+
+```{r}
+#| label: setup
+#| message: false
+
+library(tidyverse)
+library(plotly)
+```
+
+```{r}
+#| label: load-data
+#| message: false
+
+county_data <- read_csv("https://techne.davidkane.info/files/20221108__fl__general__county.csv")
+```
+
+```{r}
+#| label: plot-governor
+#| fig-cap: "DeSantis won 13 of the 15 largest counties by vote turnout in Florida."
+
+county_data |>
+  filter(office == "Governor", party %in% c("REP", "DEM")) |>
+  group_by(county) |>
+  mutate(total_two_party = sum(votes)) |>
+  filter(party == "REP") |>
+  mutate(rep_pct = votes / total_two_party) |>
+  ungroup() |>
+  slice_max(order_by = total_two_party, n = 15) |>
+  ggplot(aes(x = rep_pct, y = reorder(county, rep_pct))) +
+  geom_col(fill = "#B31942") +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "gray30") +
+  scale_x_continuous(labels = scales::percent_format(accuracy = 1)) +
+  labs(
+    title = "2022 Florida Gubernatorial Race in the Top 15 Largest Counties",
+    subtitle = "DeSantis Two-Party Vote Share (Dashed line represents 50%)",
+    x = "Republican Vote Share",
+    y = "County",
+    caption = "Source: Florida Division of Elections (2022)"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#| label: plot-map
+#| fig-cap: "County-by-county vote share in the 2022 Florida Gubernatorial election."
+
+gov_county <- county_data |>
+  filter(office == "Governor", party %in% c("REP", "DEM")) |>
+  group_by(county) |>
+  mutate(total_two_party = sum(votes)) |>
+  filter(party == "REP") |>
+  mutate(
+    rep_pct = votes / total_two_party,
+    subregion = tolower(county) |>
+      str_replace_all("st\\. ", "st ") |>
+      str_replace("^desoto$", "de soto")
+  ) |>
+  ungroup()
+
+fl_map <- map_data("county") |>
+  filter(region == "florida") |>
+  left_join(gov_county, by = "subregion") |>
+  mutate(
+    tooltip = paste0(
+      "County: ", county, "\n",
+      "DeSantis: ", scales::percent(rep_pct, accuracy = 0.1), "\n",
+      "Total Votes: ", scales::comma(total_two_party)
+    )
+  )
+
+p_map <- ggplot(fl_map, aes(x = long, y = lat, group = group, fill = rep_pct, text = tooltip)) +
+  geom_polygon(color = "white", linewidth = 0.2) +
+  coord_quickmap() +
+  scale_fill_gradient2(
+    low = "#0015BC",
+    mid = "white",
+    high = "#E9141D",
+    midpoint = 0.5,
+    labels = scales::percent_format(accuracy = 1),
+    name = "DeSantis Vote %"
+  ) +
+  labs(
+    title = "2022 Florida Gubernatorial Election Results by County"
+  ) +
+  theme_void()
+
+ggplotly(p_map, tooltip = "text")
+```
+
+```{r}
+#| label: load-precinct-data
+#| message: false
+
+precinct_data <- read_csv("https://techne.davidkane.info/files/20221108__fl__general__precinct.csv")
+```
+
+```{r}
+#| label: plot-precinct-comparison
+#| fig-cap: "Precinct-level vote share for DeSantis (Governor) vs Rubio (U.S. Senate). Hover over points to inspect individual precincts."
+
+precinct_comparison <- precinct_data |>
+  filter(office %in% c("Governor", "U.S. Senate"), party %in% c("REP", "DEM")) |>
+  group_by(county, precinct, office) |>
+  mutate(two_party_votes = sum(votes)) |>
+  filter(party == "REP") |>
+  mutate(rep_pct = votes / two_party_votes) |>
+  ungroup() |>
+  select(county, precinct, office, rep_pct, two_party_votes) |>
+  pivot_wider(
+    names_from = office, 
+    values_from = c(rep_pct, two_party_votes)
+  ) |>
+  rename(
+    desantis_pct = `rep_pct_Governor`,
+    rubio_pct = `rep_pct_U.S. Senate`,
+    turnout = `two_party_votes_Governor`
+  ) |>
+  filter(!is.na(desantis_pct), !is.na(rubio_pct)) |>
+  mutate(
+    tooltip = paste0(
+      "County: ", county, "\n",
+      "Precinct: ", precinct, "\n",
+      "DeSantis: ", scales::percent(desantis_pct, accuracy = 0.1), "\n",
+      "Rubio: ", scales::percent(rubio_pct, accuracy = 0.1), "\n",
+      "Turnout: ", scales::comma(turnout)
+    )
+  )
+
+p_precinct <- ggplot(precinct_comparison, aes(x = rubio_pct, y = desantis_pct, text = tooltip)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "gray50") +
+  geom_point(alpha = 0.4, color = "#B31942", size = 1) +
+  scale_x_continuous(labels = scales::percent_format(accuracy = 1), limits = c(0, 1)) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1), limits = c(0, 1)) +
+  labs(
+    title = "Precinct-Level Comparison: DeSantis vs Rubio (2022)",
+    x = "Rubio Vote Share (U.S. Senate)",
+    y = "DeSantis Vote Share (Governor)"
+  ) +
+  theme_minimal()
+
+ggplotly(p_precinct, tooltip = "text")
+```
+
+
+
